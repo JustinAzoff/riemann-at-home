@@ -2638,6 +2638,25 @@ class GraphBuild(Sign300K):
         self.assertEqual(c[3::2], ["-o", "-i", "-c", "--setup", "--json"][:len(c[3::2])])
         self.assertTrue(c[4].endswith(".lake/build/lib/lean/Main.olean") and c[-1] == "--json")
 
+    def test_lib_lean_options_reach_its_modules(self):
+        """A lean_lib's own leanOptions apply to its modules, on top of the package's (17M's GroundTheoryFields sets
+        synthInstance.maxHeartbeats; without it GroundTheory.LocalFields.Interface times out)."""
+        root = self.tmp / "p"; lean, lp = self.pkg(root)
+        lf = root / "lakefile.toml"
+        lf.write_text(lf.read_text().replace('globs = ["Lib.+"]\n',
+                                             'globs = ["Lib.+"]\nleanOptions = {synthInstance.maxHeartbeats = 400000}\n'))
+        g = rah.ModuleGraph(root, None, lean, lp)
+        bits = {}
+        for m in ("Lib.A", "Lib.Sub.B", "Main"):
+            bits[m] = g.closure_bits(m, bits)
+            (g.lib_dir / Path(*m.split("."))).with_suffix(".olean").parent.mkdir(parents=True, exist_ok=True)
+            (g.lib_dir / Path(*m.split("."))).with_suffix(".olean").write_text("o")
+            g.built(m)
+        opts = {m: json.loads(g.setup_json(m, bits[m]))["options"] for m in bits}
+        for m in ("Lib.A", "Lib.Sub.B"):
+            self.assertEqual(opts[m], {"autoImplicit": False, "pp.unicode.fun": True, "synthInstance.maxHeartbeats": 400000})
+        self.assertEqual(opts["Main"], {"autoImplicit": False, "pp.unicode.fun": True})
+
     def fake_lean(self, fail=()):
         """A stand-in for lean: writes -o/-i/-c and logs the order it ran in; fails on modules in `fail`."""
         log = self.tmp / "ran.txt"

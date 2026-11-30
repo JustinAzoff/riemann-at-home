@@ -1463,7 +1463,8 @@ class ModuleGraph:
         self.more_args = list(cfg.get("moreLeanArgs", []))
         src = cfg.get("srcDir", ".")
         self.libs = [{"name": l["name"], "src": (self.folder / l.get("srcDir", src)).resolve(),
-                      "roots": l.get("roots", [] if "globs" in l else [l["name"]]), "globs": l.get("globs", [])}
+                      "roots": l.get("roots", [] if "globs" in l else [l["name"]]), "globs": l.get("globs", []),
+                      "options": flatten_options(l.get("leanOptions", {}))}
                      for l in cfg.get("lean_lib", [])]
         names = [targets] if isinstance(targets, str) else (targets or cfg.get("defaultTargets")
                                                             or [l["name"] for l in self.libs])
@@ -1592,6 +1593,16 @@ class ModuleGraph:
         """An own module just compiled: its artifacts are known now."""
         self._frag[m] = self._fragment(m)
 
+    def module_options(self, m: str) -> dict:
+        """The package's leanOptions plus those of the lean_lib the module belongs to (the first whose roots or
+        globs match, as Lake resolves it), e.g. a lib's `synthInstance.maxHeartbeats`."""
+        for l in self.libs:
+            for g in l["roots"] + l["globs"]:
+                base = g[:-2] if g.endswith((".+", ".*")) else g
+                if (m == base and not g.endswith(".+")) or (g.endswith((".+", ".*")) and m.startswith(base + ".")):
+                    return {**self.options, **l["options"]}
+        return self.options
+
     def setup_json(self, m: str, bits: int) -> str:
         """What Lake writes to .lake/build/ir/<M>.setup.json for this module."""
         parts = []
@@ -1601,7 +1612,7 @@ class ModuleGraph:
                 for k in _BITPOS[byte]:
                     parts.append(self._frag[self.names[bi * 8 + k]])
         return ('{"plugins": [], "package": %s, "options": %s, "name": %s, "isModule": %s, "importArts": {%s}, '
-                '"dynlibs": []}' % (json.dumps(self.pkg), json.dumps(self.options), json.dumps(m),
+                '"dynlibs": []}' % (json.dumps(self.pkg), json.dumps(self.module_options(m)), json.dumps(m),
                                     "true" if self.own[m][1] else "false", ", ".join(parts)))
 
     def paths(self, m: str) -> dict:
